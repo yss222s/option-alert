@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """行情阈值 → Telegram 推送。支持商品期权（新浪 OptionService）和 A 股股票/ETF（新浪 hq）。
 规则写在 rules.json（列表），没有该文件时用环境变量单条规则（兼容旧版）。"""
-import json, os, sys, time, requests
+import html, json, os, sys, time, requests
 
 BOT_TOKEN = os.getenv("TG_BOT_TOKEN", "")
 CHAT_ID = os.getenv("TG_CHAT_ID", "")
@@ -23,17 +23,31 @@ def quote_option(r):
         _cache[k] = {row[-1]: dict(zip(OPT_COLS, row[:7])) for row in d.get("up", []) + d.get("down", [])}
     q = _cache[k].get(r["code"])
     if not q: return None, ""
-    return q, f"买 {q['bid']} / 卖 {q['ask']}  涨跌 {q['chg_pct']}%  持仓 {q['oi']}"
+    return q, f"行情：买 {q['bid']} / 卖 {q['ask']}｜最新 {q['last']}｜涨跌 {q['chg_pct']}%｜持仓 {q['oi']}"
 
 def quote_stock(r):
-    # code 如 sz159612 / sh510300
-    t = requests.get(f"https://hq.sinajs.cn/list={r['code']}", headers=UA, timeout=10).content.decode("gbk")
-    f = t.split('"')[1].split(",")
-    if len(f) < 10: return None, ""
+    # code 如 sh513500 / sz159612；ETF 额外取新浪盘中估值 fu_xxxxxx
+    num = r["code"][2:]
+    t = requests.get(f"https://hq.sinajs.cn/list={r['code']},fu_{num}", headers=UA, timeout=10).content.decode("gbk")
+    parts = t.split(";")
+    f = parts[0].split('"')[1].split(",")
+    if len(f) < 32: return None, ""
     prev = float(f[2]) or 1
-    q = {"name": f[0], "last": f[3], "bid": f[6], "ask": f[7]}
-    chg = (float(f[3]) - prev) / prev * 100
-    return q, f"{f[0]}  买 {f[6]} / 卖 {f[7]}  涨跌 {chg:+.2f}%  最高 {f[4]} 最低 {f[5]}"
+    last = float(f[3])
+    q = {"name": f[0], "last": f[3], "bid": f[11], "ask": f[21]}
+    lines = [f"行情：{f[3]}｜涨跌 {(last - prev) / prev * 100:+.2f}%（{last - prev:+.3f}）｜买 {f[11]} / 卖 {f[21]}｜今日高 {f[4]} / 低 {f[5]}"]
+    etf = []
+    try:
+        g = parts[1].split('"')[1].split(",")
+        nav = float(g[2])
+        if nav > 0:
+            etf.append(f"估算净值 {nav:g}（{g[1][:5]}）｜溢价率 {(last / nav - 1) * 100:+.1f}%")
+    except Exception: pass
+    amt = float(f[9])
+    if amt > 0: etf.append(f"成交额 {amt / 1e8:.2f}亿")
+    if etf: lines.append("ETF：" + "｜".join(etf))
+    q["time"] = f"{f[30]} {f[31]}"
+    return q, "\n".join(lines)
 
 def load_rules():
     if os.path.exists(RULES_FILE):
@@ -51,9 +65,21 @@ def in_session(r):
     now = time.strftime("%H:%M")
     return any(a <= now <= b for a, b in (x.split("-") for x in ss))
 
+def build_msg(r, q, field, op, th, price, extra):
+    fc = FIELD_CN.get(field, field)
+    gap = price - th
+    if abs(gap) < 1e-9: rel = "已触及阈值"
+    else: rel = f"比阈值{'低' if gap < 0 else '高'} {abs(gap):g}，{abs(gap) / th * 100:.1f}%"
+    word = "跌到" if op == "<=" else "涨到"
+    ts = q.get("time") or time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 8 * 3600))
+    return (f"🔔 <b>价格告警｜{html.escape(r.get('name') or r['code'])}</b>\n"
+            f"触发：{fc} <b>{price:g}</b> {'≤' if op == '<=' else '≥'} {th:g}（{word}目标价，{rel}）\n"
+            f"{html.escape(extra)}\n"
+            f"时间：{ts}｜当天只提醒一次")
+
 def send_tg(text):
     r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-                      json={"chat_id": CHAT_ID, "text": text}, timeout=10)
+                      json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML"}, timeout=10)
     return r.json().get("ok", False)
 
 def main():
@@ -80,8 +106,7 @@ def main():
         print(f"{r['code']} {FIELD_CN.get(field, field)} {price} {op} {th} 触发={hit} | {extra}")
         key = f"{r['code']}|{field}|{op}|{th}"
         if hit and st.get(key) != today:
-            msg = (f"【价格告警】{r.get('name') or r['code']}\n"
-                   f"{FIELD_CN.get(field, field)} {price}（{op} {th}）  最新 {q['last']}\n{extra}")
+            msg = build_msg(r, q, field, op, th, price, extra)
             if send_tg(msg):
                 st[key] = today; changed = True
                 print("已推送")
