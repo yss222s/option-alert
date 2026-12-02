@@ -30,6 +30,7 @@ jobs:
       CONTRACT: ${{ inputs.contract || vars.CONTRACT || 'rb2705C3050' }}
       OP: ${{ inputs.op || vars.OP || '>=' }}
       THRESHOLD: ${{ inputs.threshold || vars.THRESHOLD || '80' }}
+      FIELD: ${{ vars.FIELD || 'last' }}
       STATE_FILE: state.json
     steps:
       - uses: actions/checkout@v4
