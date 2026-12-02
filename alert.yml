@@ -1,0 +1,47 @@
+name: option-alert
+on:
+  workflow_dispatch:
+    inputs:
+      contract:
+        description: "期权合约，如 rb2705C3050"
+        default: ""
+      op:
+        description: ">= 涨到 / <= 跌到"
+        default: ""
+      threshold:
+        description: "阈值"
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: option-alert
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Shanghai
+      TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      EXCHANGE: ${{ vars.EXCHANGE || 'shfe' }}
+      PRODUCT: ${{ vars.PRODUCT || 'rb_o' }}
+      PINZHONG: ${{ vars.PINZHONG || 'rb2705' }}
+      CONTRACT: ${{ inputs.contract || vars.CONTRACT || 'rb2705C3050' }}
+      OP: ${{ inputs.op || vars.OP || '>=' }}
+      THRESHOLD: ${{ inputs.threshold || vars.THRESHOLD || '80' }}
+      STATE_FILE: state.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: python option_alert.py
+      - name: 保存去重状态
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json && git commit -m "state $(date +%F)" && git push
+          fi
