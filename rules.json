@@ -1,0 +1,6 @@
+[
+  {"name": "螺纹 rb2705P3000", "type": "option", "exchange": "shfe", "product": "rb_o", "pinzhong": "rb2705",
+   "code": "rb2705P3000", "field": "bid", "op": "<=", "threshold": 54.5},
+  {"name": "标普500ETF国泰 159612", "type": "stock", "code": "sz159612",
+   "field": "last", "op": "<=", "threshold": 1.951}
+]
