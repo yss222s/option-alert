@@ -43,6 +43,14 @@ def load_rules():
              "field": os.getenv("FIELD", "last"), "op": os.getenv("OP", ">="),
              "threshold": float(os.getenv("THRESHOLD", "80"))}]
 
+def in_session(r):
+    """rule 的 sessions 如 ["09:30-11:30","13:00-15:00"]；没写则不限制。周末不运行。"""
+    if time.localtime().tm_wday >= 5: return False
+    ss = r.get("sessions")
+    if not ss: return True
+    now = time.strftime("%H:%M")
+    return any(a <= now <= b for a, b in (x.split("-") for x in ss))
+
 def send_tg(text):
     r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
                       json={"chat_id": CHAT_ID, "text": text}, timeout=10)
@@ -55,6 +63,8 @@ def main():
     changed = False
     for r in load_rules():
         if r.get("enabled") is False: continue
+        if not in_session(r):
+            print(r["code"], "非交易时段，跳过"); continue
         field, op, th = r.get("field", "last"), r.get("op", ">="), float(r["threshold"])
         try:
             q, extra = (quote_option if r.get("type") == "option" else quote_stock)(r)
