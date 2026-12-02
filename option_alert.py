@@ -11,6 +11,8 @@ PINZHONG = os.getenv("PINZHONG", "rb2705")      # 标的合约
 CONTRACT = os.getenv("CONTRACT", "rb2705C3050") # 监控的期权合约
 OP = os.getenv("OP", ">=")                     # >= 涨到 / <= 跌到
 THRESHOLD = float(os.getenv("THRESHOLD", "80"))
+FIELD = os.getenv("FIELD", "last")             # last 最新价 / bid 买一价 / ask 卖一价
+FIELD_CN = {"last": "最新价", "bid": "买价", "ask": "卖价"}.get(FIELD, FIELD)
 STATE = os.getenv("STATE_FILE", "state.json")
 # ================
 
@@ -39,18 +41,22 @@ def main():
     q = fetch_chain().get(CONTRACT)
     if not q:
         print("合约不存在:", CONTRACT); return 1
-    last = float(q["last"])
-    if last <= 0:
-        print(CONTRACT, "暂无成交价，跳过"); return 0
-    hit = last >= THRESHOLD if OP == ">=" else last <= THRESHOLD
+    try:
+        price = float(q[FIELD])
+    except (ValueError, KeyError):
+        print(CONTRACT, FIELD_CN, "暂无报价，跳过"); return 0
+    if price <= 0:
+        print(CONTRACT, FIELD_CN, "暂无报价，跳过"); return 0
+    hit = price >= THRESHOLD if OP == ">=" else price <= THRESHOLD
     st = load_state()
     today = time.strftime("%Y-%m-%d")
-    print(f"{CONTRACT} 最新 {last} 买 {q['bid']} 卖 {q['ask']} 持仓 {q['oi']} 触发={hit}")
-    if hit and st.get(CONTRACT) != today:
-        msg = (f"【期权告警】{CONTRACT}\n最新价 {last}（{OP} {THRESHOLD}）\n"
+    print(f"{CONTRACT} {FIELD_CN} {price} 最新 {q['last']} 买 {q['bid']} 卖 {q['ask']} 持仓 {q['oi']} 触发={hit}")
+    key = f"{CONTRACT}|{FIELD}|{OP}|{THRESHOLD}"
+    if hit and st.get(key) != today:
+        msg = (f"【期权告警】{CONTRACT}\n{FIELD_CN} {price}（{OP} {THRESHOLD}）  最新 {q['last']}\n"
                f"买 {q['bid']} / 卖 {q['ask']}  涨跌 {q['chg_pct']}%  持仓 {q['oi']}")
         if send_tg(msg):
-            st[CONTRACT] = today
+            st[key] = today
             json.dump(st, open(STATE, "w"))
             print("已推送")
     return 0
