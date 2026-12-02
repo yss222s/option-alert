@@ -17,12 +17,12 @@
   ]
  },
  {
-  "name": "标普500ETF国泰 159612",
+  "name": "标普500ETF博时 513500",
   "type": "stock",
-  "code": "sz159612",
+  "code": "sh513500",
   "field": "last",
   "op": "<=",
-  "threshold": 1.951,
+  "threshold": 2.503,
   "sessions": [
    "09:30-11:30",
    "13:00-15:00"
