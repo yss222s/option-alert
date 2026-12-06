@@ -41,13 +41,27 @@ def quote_stock(r):
         g = parts[1].split('"')[1].split(",")
         nav = float(g[2])
         if nav > 0:
-            etf.append(f"估算净值 {nav:g}（{g[1][:5]}）｜溢价率 {(last / nav - 1) * 100:+.1f}%")
+            prem = (last / nav - 1) * 100
+            q["premium"] = prem
+            etf.append(f"估算净值 {nav:g}（{g[1][:5]}）｜溢价率 {prem:+.1f}%")
     except Exception: pass
     amt = float(f[9])
     if amt > 0: etf.append(f"成交额 {amt / 1e8:.2f}亿")
     if etf: lines.append("ETF：" + "｜".join(etf))
     q["time"] = f"{f[30]} {f[31]}"
     return q, "\n".join(lines)
+
+# 溢价分档（Lei 2026-12-07 定）
+ZONES = [
+    ("discount", lambda p: p < 0, "🟢 折价：优质加仓窗口，以低于资产真实价值的价格买入"),
+    ("normal", lambda p: p < 2, "🔵 溢价 <2%：正常分批建仓区间"),
+    ("small", lambda p: p <= 5, "🟡 溢价 2%~5%：只做小额/定投，单笔仓位严格限制"),
+    ("avoid", lambda p: True, "🔴 溢价 >5%：不碰，不在这个位置建立新头寸"),
+]
+
+def premium_zone(p):
+    for k, f, txt in ZONES:
+        if f(p): return k, txt
 
 def load_rules():
     if os.path.exists(RULES_FILE):
@@ -102,10 +116,22 @@ def main():
         except (ValueError, KeyError): price = 0
         if price <= 0:
             print(r["code"], FIELD_CN.get(field, field), "暂无报价，跳过"); continue
+        if r.get("premium_zones") and "premium" in q:
+            zk, ztxt = premium_zone(q["premium"])
+            pkey = f"{r['code']}|zone"
+            if st.get(pkey) != zk:
+                ts = q.get("time", "")
+                zmsg = (f"📊 <b>溢价分档变化｜{html.escape(r.get('name') or r['code'])}</b>\n"
+                        f"当前溢价率 <b>{q['premium']:+.1f}%</b>\n{ztxt}\n{html.escape(extra)}\n时间：{ts}")
+                if send_tg(zmsg):
+                    st[pkey] = zk; changed = True
+                    print("已推送溢价分档", zk)
         hit = price >= th if op == ">=" else price <= th
         print(f"{r['code']} {FIELD_CN.get(field, field)} {price} {op} {th} 触发={hit} | {extra}")
         key = f"{r['code']}|{field}|{op}|{th}"
         if hit and st.get(key) != today:
+            if "premium" in q:
+                extra += "\n建议：" + premium_zone(q["premium"])[1]
             msg = build_msg(r, q, field, op, th, price, extra)
             if send_tg(msg):
                 st[key] = today; changed = True
