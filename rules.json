@@ -27,6 +27,7 @@
    "09:30-11:30",
    "13:00-15:00"
   ],
-  "premium_zones": true
+  "premium_zones": true,
+  "futures_adjust": true
  }
 ]

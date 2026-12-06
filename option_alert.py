@@ -44,6 +44,23 @@ def quote_stock(r):
             prem = (last / nav - 1) * 100
             q["premium"] = prem
             etf.append(f"估算净值 {nav:g}（按美股收盘估算，{g[1][:5]}，非实时IOPV）｜估算溢价率 {prem:+.1f}%")
+            if r.get("futures_adjust"):
+                # 用标普500期货 ES 自上一结算（≈美股常规收盘，北京 05:00）以来的涨跌修正净值；汇率未修正
+                try:
+                    e = requests.get("https://hq.sinajs.cn/list=hf_ES", headers=UA, timeout=10).content.decode("gbk").split('"')[1].split(",")
+                    es, settle = float(e[0]), float(e[7])
+                    from datetime import datetime
+                    t_es = datetime.strptime(f"{e[12]} {e[6]}", "%Y-%m-%d %H:%M:%S")
+                    t_nav = datetime.strptime(f"{g[7]} {g[1][:5]}", "%Y-%m-%d %H:%M")
+                    # 只有 ES 已进入估值之后的新交易时段（北京 06:00/07:00 重开）才修正，避免重复计入
+                    if es > 0 and settle > 0 and (t_es - t_nav).total_seconds() > 70 * 60:
+                        chg = es / settle - 1
+                        nav2 = nav * (1 + chg)
+                        prem2 = (last / nav2 - 1) * 100
+                        q["premium_static"] = prem
+                        q["premium"] = prem2
+                        etf.append(f"期货修正净值 {nav2:.4f}（ES {chg * 100:+.2f}%，汇率未修正）｜修正溢价率 {prem2:+.1f}%（分档用此值）")
+                except Exception: pass
     except Exception: pass
     amt = float(f[9])
     if amt > 0: etf.append(f"成交额 {amt / 1e8:.2f}亿")
