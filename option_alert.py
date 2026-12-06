@@ -43,7 +43,7 @@ def quote_stock(r):
         if nav > 0:
             prem = (last / nav - 1) * 100
             q["premium"] = prem
-            etf.append(f"估算净值 {nav:g}（{g[1][:5]}）｜溢价率 {prem:+.1f}%")
+            etf.append(f"估算净值 {nav:g}（按美股收盘估算，{g[1][:5]}，非实时IOPV）｜估算溢价率 {prem:+.1f}%")
     except Exception: pass
     amt = float(f[9])
     if amt > 0: etf.append(f"成交额 {amt / 1e8:.2f}亿")
@@ -53,15 +53,31 @@ def quote_stock(r):
 
 # 溢价分档（Lei 2026-12-07 定）
 ZONES = [
-    ("discount", lambda p: p < 0, "🟢 折价：优质加仓窗口，以低于资产真实价值的价格买入"),
-    ("normal", lambda p: p < 2, "🔵 溢价 <2%：正常分批建仓区间"),
-    ("small", lambda p: p <= 5, "🟡 溢价 2%~5%：只做小额/定投，单笔仓位严格限制"),
-    ("avoid", lambda p: True, "🔴 溢价 >5%：不碰，不在这个位置建立新头寸"),
+    ("discount", lambda p: p < 0, "🟢 折价：优质加仓窗口，以低于资产真实价值的价格买入", "折价（<0）"),
+    ("normal", lambda p: p < 2, "🔵 溢价 <2%：正常分批建仓区间", "0~2%"),
+    ("small", lambda p: p <= 5, "🟡 溢价 2%~5%：只做小额/定投，单笔仓位严格限制", "2%~5%"),
+    ("avoid", lambda p: True, "🔴 溢价 >5%：不碰，不在这个位置建立新头寸", ">5%"),
 ]
+RANK = {z[0]: i for i, z in enumerate(ZONES)}
+LABEL = {z[0]: z[3] for z in ZONES}
+HYST = 0.3  # 降档（往低风险档走）需越过边界 0.3 个百分点；升档即时
+PRICE_CONCL = {
+    "avoid": "价格到了，但溢价高，不构成买入信号",
+    "small": "价格到了，但溢价 2%~5%，只做小额/定投",
+    "normal": "价格到了，溢价 <2%，可正常分批建仓",
+    "discount": "价格到了，且折价，优质加仓窗口",
+}
 
 def premium_zone(p):
-    for k, f, txt in ZONES:
+    for k, f, txt, _ in ZONES:
         if f(p): return k, txt
+
+def zone_with_hyst(p, prev):
+    k = premium_zone(p)[0]
+    if prev not in RANK or RANK[k] >= RANK[prev]:
+        return k
+    k2 = premium_zone(p + HYST - 1e-9)[0]  # 往低风险档走：要多回落 0.3
+    return k2 if RANK[k2] < RANK[prev] else prev
 
 def load_rules():
     if os.path.exists(RULES_FILE):
@@ -117,12 +133,18 @@ def main():
         if price <= 0:
             print(r["code"], FIELD_CN.get(field, field), "暂无报价，跳过"); continue
         if r.get("premium_zones") and "premium" in q:
-            zk, ztxt = premium_zone(q["premium"])
             pkey = f"{r['code']}|zone"
-            if st.get(pkey) != zk:
+            prev = st.get(pkey)
+            zk = zone_with_hyst(q["premium"], prev)
+            ztxt = next(z[2] for z in ZONES if z[0] == zk)
+            if prev != zk:
                 ts = q.get("time", "")
+                if prev in RANK:
+                    mv = f"{LABEL[prev]} → {LABEL[zk]}（{'上穿' if RANK[zk] > RANK[prev] else '回落'}）"
+                else:
+                    mv = f"首次记录：{LABEL[zk]}"
                 zmsg = (f"📊 <b>溢价分档变化｜{html.escape(r.get('name') or r['code'])}</b>\n"
-                        f"当前溢价率 <b>{q['premium']:+.1f}%</b>\n{ztxt}\n{html.escape(extra)}\n时间：{ts}")
+                        f"档位：{mv}\n当前估算溢价率 <b>{q['premium']:+.1f}%</b>\n{ztxt}\n{html.escape(extra)}\n时间：{ts}")
                 if send_tg(zmsg):
                     st[pkey] = zk; changed = True
                     print("已推送溢价分档", zk)
@@ -131,7 +153,8 @@ def main():
         key = f"{r['code']}|{field}|{op}|{th}"
         if hit and st.get(key) != today:
             if "premium" in q:
-                extra += "\n建议：" + premium_zone(q["premium"])[1]
+                zk = premium_zone(q["premium"])[0]
+                extra += f"\n结论：{PRICE_CONCL[zk]}\n建议：" + premium_zone(q["premium"])[1]
             msg = build_msg(r, q, field, op, th, price, extra)
             if send_tg(msg):
                 st[key] = today; changed = True
